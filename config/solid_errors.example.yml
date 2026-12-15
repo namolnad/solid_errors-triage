@@ -26,7 +26,3 @@ notification_triggers:
 # it. Unset, the job does nothing.
 destroy_resolved_after_days: 90
 
-# Job arguments and request params are kept out of errors and their emails.
-# Turn either back on only where every input is an id.
-withhold_job_arguments: true
-withhold_request_params: true

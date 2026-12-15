@@ -24,5 +24,5 @@ Gem::Specification.new do |spec|
   spec.require_paths = [ "lib" ]
 
   spec.add_dependency "railties", ">= 7.1"
-  spec.add_dependency "solid_errors", ">= 0.9"
+  spec.add_dependency "solid_errors", ">= 0.10"
 end

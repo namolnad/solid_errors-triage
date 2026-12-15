@@ -33,23 +33,7 @@ period is kept in `Rails.cache`, or in the process when the cache is a `NullStor
 Nothing in Solid Errors is patched. The extra emails go through Solid Errors' own
 mailer with a reason, and the gem sets Solid Errors' `email_subject` (unless the
 app sets one) so every subject says which rule fired: `(reopened)`,
-`(10th occurrence)`, `(rate spike)`, `✅ RESOLVED:`. Requires Solid Errors 0.9.
-
-**Job inputs and request params are withheld.** Solid Errors 0.9 keeps a failing
-job's arguments and a failing request's params with the error, and mails them,
-filtered only by `filter_parameters`. A message, a mail body or a person's details
-passed under an ordinary name, or positionally, goes straight through — and every
-mail delivery job's arguments are the mail. So the gem puts `[withheld]` in their
-place for every job and controller, the framework's own included. The job class,
-id and queue and the controller and action are kept. An app whose inputs are only
-ids can turn either back on:
-
-```ruby
-SolidErrorsTriage.configure do |config|
-  config.withhold_job_arguments = false
-  config.withhold_request_params = false
-end
-```
+`(10th occurrence)`, `(rate spike)`, `✅ RESOLVED:`. Requires Solid Errors 0.10.
 
 **Retention.** `SolidErrorsTriage::CleanupJob` prunes old *resolved* errors
 nightly. Unresolved ones are never deleted at any age — an error nobody has looked
@@ -79,33 +63,68 @@ can now be switched off per environment:
 config.solid_errors.enabled = false
 ```
 
-## Fingerprint normalizers
+## Upgrading from 0.3
 
-An error message that embeds a per-request id fingerprints into one "error" per
-API call, which buries a real outage under thousands of singletons. Which provider
-does that is app-specific, so the rule is registered rather than baked in:
+Solid Errors 0.10 does two things this gem used to, so 0.4 drops them. Where
+an old setting would now be lost, boot fails with a
+`SolidErrorsTriage::Configuration::RemovedOption` naming the replacement.
 
-```ruby
-# config/initializers/solid_errors_triage.rb
-SolidErrorsTriage.configure do |config|
-  config.normalize(lambda { |error|
-    next nil unless defined?(Anthropic::Errors::APIError)
-    next nil unless error.is_a?(Anthropic::Errors::APIError)
+1. **Require Solid Errors 0.10.** `bundle update solid_errors solid_errors_triage`.
 
-    id = error.message[/\breq_[A-Za-z0-9]+/]
-    next nil if id.nil?
+2. **Job arguments and request params.** Solid Errors 0.10 records neither
+   unless `config.solid_errors.record_arguments` / `record_params` is true, and
+   both are false by default. So `withhold_job_arguments: true` and
+   `withhold_request_params: true` (in `config/solid_errors.yml` or the
+   initializer) are already what happens: they are ignored with a deprecation
+   warning, and can be deleted. Set to `false`, they meant "record these", which
+   now takes `record_arguments` / `record_params`, so they raise. Left blank,
+   they are ignored. The `withhold_*` readers are gone, so code or specs that
+   read `SolidErrorsTriage.config.withhold_*` should read
+   `SolidErrors.record_arguments` / `SolidErrors.record_params` instead.
 
-    # [replacement message, extra occurrence context]
-    [ error.message.gsub(id, "req_[NORMALIZED]"), { anthropic_request_id: id } ]
-  })
-end
-```
+3. **Normalizers.** Move each `config.normalize(...)` into
+   `config.solid_errors.fingerprint`, in `config/application.rb`. Before:
 
-Registering a normalizer swaps Solid Errors' error subscriber for one that runs
-the normalizers first and then hands the error on.
+   ```ruby
+   # config/initializers/solid_errors_triage.rb
+   SolidErrorsTriage.configure do |config|
+     config.normalize(lambda { |error|
+       next nil unless defined?(Anthropic::Errors::APIError)
+       next nil unless error.is_a?(Anthropic::Errors::APIError)
 
-The id ends up in the occurrence context — still there to quote in a support
-ticket — and out of the string the fingerprint is computed from.
+       id = error.message[/\breq_[A-Za-z0-9]+/]
+       next nil if id.nil?
+
+       [ error.message.gsub(id, "req_[NORMALIZED]"), { anthropic_request_id: id } ]
+     })
+   end
+   ```
+
+   After:
+
+   ```ruby
+   # config/application.rb
+   config.solid_errors.fingerprint = ->(error:, attributes:) {
+     message = attributes[:message]
+     if defined?(Anthropic::Errors::APIError) && error.is_a?(Anthropic::Errors::APIError)
+       message = message.gsub(/\breq_[A-Za-z0-9]+/, "req_[NORMALIZED]")
+     end
+     [ attributes[:exception_class], message, attributes[:severity], attributes[:source] ].join
+   }
+   ```
+
+   The fingerprint changes only how occurrences are grouped. The id needs no
+   copy into the context any more: every occurrence keeps the message as raised
+   in `context["message"]`, so the id is still there to quote in a support
+   ticket.
+
+   Existing errors keep grouping as long as the fingerprint builds the same
+   string the normalizer did. Solid Errors hashes the exception class, message,
+   severity and source joined together, and the example above joins those same
+   four with the message rewritten as before. A fingerprint that builds anything
+   else regroups once: an error recorded before the change no longer matches, so
+   its next occurrence starts a new error. Resolve the old ones once the new ones
+   appear.
 
 ## Configuration reference
 
@@ -115,13 +134,12 @@ SolidErrorsTriage.configure do |config|
   config.rate_threshold = { count: 30, window: 300, quiet: 3_600 }  # seconds
   config.notify_on_resolved = true
   config.destroy_after = 90.days                      # read by CleanupJob
-  config.withhold_job_arguments = true
-  config.withhold_request_params = true
 end
 ```
 
 Configuration Solid Errors itself reads earlier — `connects_to`,
-`base_controller_class`, `enabled`, `email_every_occurrence` — still belongs in `config/application.rb`, because the
+`base_controller_class`, `enabled`, `email_every_occurrence`, `fingerprint`,
+`record_params`, `record_arguments` — still belongs in `config/application.rb`, because the
 engine reads it from its own initializer, which runs before `config/initializers/*`.
 
 ## A consequence worth knowing

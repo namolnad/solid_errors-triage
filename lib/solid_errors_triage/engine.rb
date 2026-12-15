@@ -30,20 +30,8 @@ module SolidErrorsTriage
       SolidErrorsTriage::Notifier.subscribe!
     end
 
-    # Every job and every controller, the framework's own included: a mail
-    # delivery job's arguments are the mail.
-    initializer "solid_errors_triage.withhold" do
-      ActiveSupport.on_load(:active_job) { before_perform { SolidErrorsTriage.withhold_job_arguments! } }
-      ActiveSupport.on_load(:action_controller) { before_action { SolidErrorsTriage.withhold_request_params! } }
-    end
-
     initializer "solid_errors_triage.job" do
       ActiveSupport.on_load(:active_job) { require "solid_errors_triage/cleanup_job" }
-    end
-
-    # After initialize, so normalizers registered in config/initializers are seen.
-    config.after_initialize do
-      SolidErrorsTriage::NormalizingSubscriber.install!
     end
   end
 end
