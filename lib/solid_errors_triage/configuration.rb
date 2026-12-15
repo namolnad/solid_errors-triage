@@ -10,13 +10,26 @@ module SolidErrorsTriage
   # as no alert. With that switched off it still emails new and reopened errors;
   # these are the rules for everything after.
   class Configuration
+    # Raised for an option Solid Errors now handles itself, so an app that still
+    # sets one learns at boot where it moved rather than silently losing it.
+    class RemovedOption < StandardError; end
+
+    REMOVED_OPTIONS = {
+      normalize: "Normalizers are gone: group errors with config.solid_errors.fingerprint " \
+                 "(Solid Errors 0.10), a proc taking error: and attributes:. Each occurrence " \
+                 "keeps the raw message in context[\"message\"]. See \"Upgrading from 0.3\" in the README.",
+      withhold_job_arguments: "withhold_job_arguments is gone: Solid Errors 0.10 records job arguments " \
+                              "only when config.solid_errors.record_arguments is true, and it is false by default.",
+      withhold_request_params: "withhold_request_params is gone: Solid Errors 0.10 records request params " \
+                               "only when config.solid_errors.record_params is true, and it is false by default."
+    }.freeze
+
     DEFAULT_COUNTS = [ 10, 100, 1_000 ].freeze
     DEFAULT_RATE = { count: 30, window: 300 }.freeze
     # A spike that keeps going is one email an hour, not one per window.
     DEFAULT_RATE_QUIET = 3_600
 
-    attr_accessor :counts, :rate_threshold, :notify_on_resolved, :destroy_after, :normalizers,
-      :withhold_job_arguments, :withhold_request_params
+    attr_accessor :counts, :rate_threshold, :notify_on_resolved, :destroy_after
 
     def initialize
       @counts = DEFAULT_COUNTS.dup
@@ -26,14 +39,6 @@ module SolidErrorsTriage
       # Errors prunes inline on every hundredth occurrence when it has one, which
       # lands a multi-table delete inside the request that just errored.
       @destroy_after = nil
-      @normalizers = []
-      # Solid Errors keeps a failing job's arguments and a failing request's
-      # params with the error, and mails them. Either can be a person's message
-      # or a stranger's mail, under a name no filter_parameters entry would catch,
-      # so both are withheld unless an app says otherwise. The job class, its id
-      # and queue, and the controller and action still say where it happened.
-      @withhold_job_arguments = true
-      @withhold_request_params = true
     end
 
     def load_file(path)
@@ -43,27 +48,31 @@ module SolidErrorsTriage
     end
 
     def apply(hash)
+      removed = (hash.keys & REMOVED_OPTIONS.keys).first
+      raise RemovedOption, REMOVED_OPTIONS.fetch(removed) if removed
+
       triggers = hash[:notification_triggers] || hash
       lifecycle = triggers[:lifecycle] || {}
 
       @counts = triggers[:counts] if triggers.key?(:counts)
       @rate_threshold = triggers[:rate_threshold] if triggers.key?(:rate_threshold)
       @notify_on_resolved = lifecycle[:resolved] if lifecycle.key?(:resolved)
-      @withhold_job_arguments = hash[:withhold_job_arguments] if hash.key?(:withhold_job_arguments)
-      @withhold_request_params = hash[:withhold_request_params] if hash.key?(:withhold_request_params)
       if hash.key?(:destroy_resolved_after_days)
         @destroy_after = Integer(hash[:destroy_resolved_after_days]) * 86_400
       end
       self
     end
 
-    # An app-specific way to collapse noisy messages before fingerprinting.
-    # Register one per provider whose errors embed a per-request id:
-    #
-    #   config.normalize(->(error) { ... }) # returns [message, context] or nil
-    def normalize(callable)
-      @normalizers << callable
-      self
+    def normalize(*)
+      raise RemovedOption, REMOVED_OPTIONS.fetch(:normalize)
+    end
+
+    def withhold_job_arguments=(_)
+      raise RemovedOption, REMOVED_OPTIONS.fetch(:withhold_job_arguments)
+    end
+
+    def withhold_request_params=(_)
+      raise RemovedOption, REMOVED_OPTIONS.fetch(:withhold_request_params)
     end
 
     def notify_on_resolved? = @notify_on_resolved == true

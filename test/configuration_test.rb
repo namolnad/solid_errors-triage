@@ -10,8 +10,6 @@ class ConfigurationTest < TriageTestCase
     assert_equal [ 10, 100, 1_000 ], config.counts
     assert config.notify_on_resolved?
     assert_nil config.destroy_after
-    assert config.withhold_job_arguments
-    assert config.withhold_request_params
     assert_equal 3_600, config.rate_quiet
   end
 
@@ -26,7 +24,6 @@ class ConfigurationTest < TriageTestCase
           count: 5
           window: 60
       destroy_resolved_after_days: 90
-      withhold_job_arguments: false
     YAML
 
     SolidErrorsTriage.config.load_file(path)
@@ -35,8 +32,6 @@ class ConfigurationTest < TriageTestCase
     assert_equal({ count: 5, window: 60 }, SolidErrorsTriage.config.rate_threshold)
     refute SolidErrorsTriage.config.notify_on_resolved?
     assert_equal 90 * 86_400, SolidErrorsTriage.config.destroy_after
-    refute SolidErrorsTriage.config.withhold_job_arguments
-    assert SolidErrorsTriage.config.withhold_request_params
   ensure
     File.delete(path) if path && File.exist?(path)
   end
@@ -46,30 +41,36 @@ class ConfigurationTest < TriageTestCase
     assert_equal [ 10, 100, 1_000 ], SolidErrorsTriage.config.counts
   end
 
-  # Fingerprinting on a message with a per-request id in it produces one "error"
-  # per API call, which buries a real outage under thousands of singletons.
-  def test_normalizers_rewrite_the_message_and_add_context
-    SolidErrorsTriage.configure do |c|
-      c.normalize(lambda { |error|
-        id = error.message[/\breq_[A-Za-z0-9]+/]
-        next nil if id.nil?
-
-        [ error.message.gsub(id, "req_[NORMALIZED]"), { request_id: id } ]
-      })
+  # Solid Errors 0.10 groups by config.solid_errors.fingerprint and withholds
+  # params and arguments itself, so an app still setting the old options has to
+  # hear about it at boot rather than lose them silently.
+  def test_a_normalizer_raises_naming_the_fingerprint_setting
+    error = assert_raises(SolidErrorsTriage::Configuration::RemovedOption) do
+      SolidErrorsTriage.configure { |c| c.normalize(->(_error) { nil }) }
     end
-
-    error = RuntimeError.new("upstream failed (req_abc123)")
-    context = SolidErrorsTriage.normalize(error, { user: 1 })
-
-    assert_equal "upstream failed (req_[NORMALIZED])", error.message
-    assert_equal({ user: 1, request_id: "req_abc123" }, context)
+    assert_includes error.message, "config.solid_errors.fingerprint"
   end
 
-  def test_a_normalizer_that_does_not_match_leaves_everything_alone
-    SolidErrorsTriage.configure { |c| c.normalize(->(_error) { nil }) }
+  def test_withholding_options_raise_naming_the_record_settings
+    { withhold_job_arguments: "record_arguments", withhold_request_params: "record_params" }.each do |option, replacement|
+      [ true, false ].each do |value|
+        error = assert_raises(SolidErrorsTriage::Configuration::RemovedOption) do
+          SolidErrorsTriage.configure { |c| c.public_send(:"#{option}=", value) }
+        end
+        assert_includes error.message, "config.solid_errors.#{replacement}"
+      end
+    end
+  end
 
-    error = RuntimeError.new("plain failure")
-    assert_equal({ a: 1 }, SolidErrorsTriage.normalize(error, { a: 1 }))
-    assert_equal "plain failure", error.message
+  def test_withholding_options_in_the_yaml_file_raise
+    path = File.expand_path("tmp_removed_solid_errors.yml", __dir__)
+    File.write(path, "destroy_resolved_after_days: 90\nwithhold_request_params: true\n")
+
+    error = assert_raises(SolidErrorsTriage::Configuration::RemovedOption) do
+      SolidErrorsTriage.config.load_file(path)
+    end
+    assert_includes error.message, "config.solid_errors.record_params"
+  ensure
+    File.delete(path) if path && File.exist?(path)
   end
 end
