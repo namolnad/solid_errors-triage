@@ -71,6 +71,16 @@ class ConfigurationTest < TriageTestCase
     end
   end
 
+  def test_withholding_left_blank_in_the_yaml_file_is_ignored
+    path = write_yaml("withhold_job_arguments:\nwithhold_request_params:\n")
+
+    _, stderr = capture_io { SolidErrorsTriage.config.load_file(path) }
+
+    assert_empty stderr
+  ensure
+    File.delete(path) if path && File.exist?(path)
+  end
+
   def test_withholding_true_in_the_yaml_file_warns_and_loads_the_rest
     path = write_yaml("destroy_resolved_after_days: 90\nwithhold_job_arguments: true\nwithhold_request_params: true\n")
 

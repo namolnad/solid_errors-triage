@@ -85,6 +85,9 @@ module SolidErrorsTriage
 
     def withhold(option, value)
       inputs, replacement = WITHHOLD_REPLACEMENTS.fetch(option)
+      # A key left blank set nothing, so it is neither a request nor a loss.
+      return if value.nil?
+
       if value == true
         warn "DEPRECATION: solid_errors_triage #{option} is ignored and can be removed: " \
              "Solid Errors 0.10 leaves #{inputs} out unless config.solid_errors.#{replacement} is true."

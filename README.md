@@ -77,7 +77,10 @@ an old setting would now be lost, boot fails with a
    `withhold_request_params: true` (in `config/solid_errors.yml` or the
    initializer) are already what happens: they are ignored with a deprecation
    warning, and can be deleted. Set to `false`, they meant "record these", which
-   now takes `record_arguments` / `record_params`, so they raise.
+   now takes `record_arguments` / `record_params`, so they raise. Left blank,
+   they are ignored. The `withhold_*` readers are gone, so code or specs that
+   read `SolidErrorsTriage.config.withhold_*` should read
+   `Rails.application.config.solid_errors.record_*` instead.
 
 3. **Normalizers.** Move each `config.normalize(...)` into
    `config.solid_errors.fingerprint`, in `config/application.rb`. Before:
@@ -115,9 +118,13 @@ an old setting would now be lost, boot fails with a
    in `context["message"]`, so the id is still there to quote in a support
    ticket.
 
-   Setting a fingerprint regroups existing errors once: an error recorded before
-   the change gets a new fingerprint, so its next occurrence starts a new error.
-   Resolve the old ones once the new ones appear.
+   Existing errors keep grouping as long as the fingerprint builds the same
+   string the normalizer did. Solid Errors hashes the exception class, message,
+   severity and source joined together, and the example above joins those same
+   four with the message rewritten as before. A fingerprint that builds anything
+   else regroups once: an error recorded before the change no longer matches, so
+   its next occurrence starts a new error. Resolve the old ones once the new ones
+   appear.
 
 ## Configuration reference
 
