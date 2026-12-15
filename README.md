@@ -80,7 +80,7 @@ an old setting would now be lost, boot fails with a
    now takes `record_arguments` / `record_params`, so they raise. Left blank,
    they are ignored. The `withhold_*` readers are gone, so code or specs that
    read `SolidErrorsTriage.config.withhold_*` should read
-   `Rails.application.config.solid_errors.record_*` instead.
+   `SolidErrors.record_arguments` / `SolidErrors.record_params` instead.
 
 3. **Normalizers.** Move each `config.normalize(...)` into
    `config.solid_errors.fingerprint`, in `config/application.rb`. Before:
