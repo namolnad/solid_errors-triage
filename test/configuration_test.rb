@@ -41,9 +41,8 @@ class ConfigurationTest < TriageTestCase
     assert_equal [ 10, 100, 1_000 ], SolidErrorsTriage.config.counts
   end
 
-  # Solid Errors 0.10 groups by config.solid_errors.fingerprint and withholds
-  # params and arguments itself, so an app still setting the old options has to
-  # hear about it at boot rather than lose them silently.
+  # Solid Errors 0.10 groups by config.solid_errors.fingerprint, so a normalizer
+  # left in place would stop grouping without a word.
   def test_a_normalizer_raises_naming_the_fingerprint_setting
     error = assert_raises(SolidErrorsTriage::Configuration::RemovedOption) do
       SolidErrorsTriage.configure { |c| c.normalize(->(_error) { nil }) }
@@ -51,20 +50,40 @@ class ConfigurationTest < TriageTestCase
     assert_includes error.message, "config.solid_errors.fingerprint"
   end
 
-  def test_withholding_options_raise_naming_the_record_settings
-    { withhold_job_arguments: "record_arguments", withhold_request_params: "record_params" }.each do |option, replacement|
-      [ true, false ].each do |value|
-        error = assert_raises(SolidErrorsTriage::Configuration::RemovedOption) do
-          SolidErrorsTriage.configure { |c| c.public_send(:"#{option}=", value) }
-        end
-        assert_includes error.message, "config.solid_errors.#{replacement}"
-      end
+  WITHHOLD = { withhold_job_arguments: "record_arguments", withhold_request_params: "record_params" }.freeze
+
+  # Withholding is Solid Errors 0.10's default, so true loses nothing.
+  def test_withholding_set_to_true_warns_and_is_ignored
+    WITHHOLD.each do |option, replacement|
+      _, stderr = capture_io { SolidErrorsTriage.configure { |c| c.public_send(:"#{option}=", true) } }
+      assert_match(/DEPRECATION: .*#{option}.*config\.solid_errors\.#{replacement}/, stderr)
+      assert_equal 1, stderr.lines.count
     end
   end
 
-  def test_withholding_options_in_the_yaml_file_raise
-    path = File.expand_path("tmp_removed_solid_errors.yml", __dir__)
-    File.write(path, "destroy_resolved_after_days: 90\nwithhold_request_params: true\n")
+  # false asked for the inputs to be recorded, which now takes Solid Errors' setting.
+  def test_withholding_set_to_false_raises_naming_the_record_setting
+    WITHHOLD.each do |option, replacement|
+      error = assert_raises(SolidErrorsTriage::Configuration::RemovedOption) do
+        SolidErrorsTriage.configure { |c| c.public_send(:"#{option}=", false) }
+      end
+      assert_includes error.message, "config.solid_errors.#{replacement} = true"
+    end
+  end
+
+  def test_withholding_true_in_the_yaml_file_warns_and_loads_the_rest
+    path = write_yaml("destroy_resolved_after_days: 90\nwithhold_job_arguments: true\nwithhold_request_params: true\n")
+
+    _, stderr = capture_io { SolidErrorsTriage.config.load_file(path) }
+
+    assert_equal 2, stderr.lines.grep(/DEPRECATION/).count
+    assert_equal 90 * 86_400, SolidErrorsTriage.config.destroy_after
+  ensure
+    File.delete(path) if path && File.exist?(path)
+  end
+
+  def test_withholding_false_in_the_yaml_file_raises
+    path = write_yaml("withhold_request_params: false\n")
 
     error = assert_raises(SolidErrorsTriage::Configuration::RemovedOption) do
       SolidErrorsTriage.config.load_file(path)
@@ -72,5 +91,11 @@ class ConfigurationTest < TriageTestCase
     assert_includes error.message, "config.solid_errors.record_params"
   ensure
     File.delete(path) if path && File.exist?(path)
+  end
+
+  private
+
+  def write_yaml(body)
+    File.expand_path("tmp_removed_solid_errors.yml", __dir__).tap { |path| File.write(path, body) }
   end
 end

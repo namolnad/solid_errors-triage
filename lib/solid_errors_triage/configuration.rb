@@ -10,18 +10,20 @@ module SolidErrorsTriage
   # as no alert. With that switched off it still emails new and reopened errors;
   # these are the rules for everything after.
   class Configuration
-    # Raised for an option Solid Errors now handles itself, so an app that still
-    # sets one learns at boot where it moved rather than silently losing it.
+    # Raised for an option Solid Errors now handles itself, where ignoring it
+    # would lose what the app asked for, so the app learns at boot where it moved.
     class RemovedOption < StandardError; end
 
-    REMOVED_OPTIONS = {
-      normalize: "Normalizers are gone: group errors with config.solid_errors.fingerprint " \
-                 "(Solid Errors 0.10), a proc taking error: and attributes:. Each occurrence " \
-                 "keeps the raw message in context[\"message\"]. See \"Upgrading from 0.3\" in the README.",
-      withhold_job_arguments: "withhold_job_arguments is gone: Solid Errors 0.10 records job arguments " \
-                              "only when config.solid_errors.record_arguments is true, and it is false by default.",
-      withhold_request_params: "withhold_request_params is gone: Solid Errors 0.10 records request params " \
-                               "only when config.solid_errors.record_params is true, and it is false by default."
+    NORMALIZE_REMOVED = "config.normalize is gone: group errors with config.solid_errors.fingerprint " \
+                        "(Solid Errors 0.10), a proc taking error: and attributes:. Each occurrence " \
+                        "keeps the raw message in context[\"message\"]. See \"Upgrading from 0.3\" in the README."
+
+    # Withholding is Solid Errors' default from 0.10, so `true` asks for nothing
+    # that is lost and only warns; `false` asked for the inputs to be recorded,
+    # which now takes Solid Errors' own setting, so it raises.
+    WITHHOLD_REPLACEMENTS = {
+      withhold_job_arguments: [ "job arguments", "record_arguments" ],
+      withhold_request_params: [ "request params", "record_params" ]
     }.freeze
 
     DEFAULT_COUNTS = [ 10, 100, 1_000 ].freeze
@@ -48,8 +50,7 @@ module SolidErrorsTriage
     end
 
     def apply(hash)
-      removed = (hash.keys & REMOVED_OPTIONS.keys).first
-      raise RemovedOption, REMOVED_OPTIONS.fetch(removed) if removed
+      WITHHOLD_REPLACEMENTS.each_key { |option| withhold(option, hash[option]) if hash.key?(option) }
 
       triggers = hash[:notification_triggers] || hash
       lifecycle = triggers[:lifecycle] || {}
@@ -64,20 +65,33 @@ module SolidErrorsTriage
     end
 
     def normalize(*)
-      raise RemovedOption, REMOVED_OPTIONS.fetch(:normalize)
+      raise RemovedOption, NORMALIZE_REMOVED
     end
 
-    def withhold_job_arguments=(_)
-      raise RemovedOption, REMOVED_OPTIONS.fetch(:withhold_job_arguments)
+    def withhold_job_arguments=(value)
+      withhold(:withhold_job_arguments, value)
     end
 
-    def withhold_request_params=(_)
-      raise RemovedOption, REMOVED_OPTIONS.fetch(:withhold_request_params)
+    def withhold_request_params=(value)
+      withhold(:withhold_request_params, value)
     end
 
     def notify_on_resolved? = @notify_on_resolved == true
 
     # Seconds between rate-spike emails for one error; `quiet:` in rate_threshold.
     def rate_quiet = (@rate_threshold || {})[:quiet] || DEFAULT_RATE_QUIET
+
+    private
+
+    def withhold(option, value)
+      inputs, replacement = WITHHOLD_REPLACEMENTS.fetch(option)
+      if value == true
+        warn "DEPRECATION: solid_errors_triage #{option} is ignored and can be removed: " \
+             "Solid Errors 0.10 leaves #{inputs} out unless config.solid_errors.#{replacement} is true."
+      else
+        raise RemovedOption, "solid_errors_triage #{option} is gone: to record #{inputs}, " \
+                             "set config.solid_errors.#{replacement} = true (Solid Errors 0.10; false by default)."
+      end
+    end
   end
 end

@@ -65,18 +65,19 @@ config.solid_errors.enabled = false
 
 ## Upgrading from 0.3
 
-Solid Errors 0.10 does two things this gem used to, so 0.4 drops them. An app
-that still uses either fails at boot with a
-`SolidErrorsTriage::Configuration::RemovedOption` naming the replacement, rather
-than losing the setting silently.
+Solid Errors 0.10 does two things this gem used to, so 0.4 drops them. Where
+an old setting would now be lost, boot fails with a
+`SolidErrorsTriage::Configuration::RemovedOption` naming the replacement.
 
 1. **Require Solid Errors 0.10.** `bundle update solid_errors solid_errors_triage`.
 
-2. **Job arguments and request params.** Delete `withhold_job_arguments` and
-   `withhold_request_params`, from the initializer and from
-   `config/solid_errors.yml`. Solid Errors 0.10 records neither unless
-   `config.solid_errors.record_arguments` / `record_params` is true, and both are
-   false by default.
+2. **Job arguments and request params.** Solid Errors 0.10 records neither
+   unless `config.solid_errors.record_arguments` / `record_params` is true, and
+   both are false by default. So `withhold_job_arguments: true` and
+   `withhold_request_params: true` (in `config/solid_errors.yml` or the
+   initializer) are already what happens: they are ignored with a deprecation
+   warning, and can be deleted. Set to `false`, they meant "record these", which
+   now takes `record_arguments` / `record_params`, so they raise.
 
 3. **Normalizers.** Move each `config.normalize(...)` into
    `config.solid_errors.fingerprint`, in `config/application.rb`. Before:
